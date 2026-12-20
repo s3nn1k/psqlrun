@@ -1,5 +1,5 @@
-local ini = require("sqlrun.ini")
-local result = require("sqlrun.result")
+local ini = require("psqlrun.ini")
+local result = require("psqlrun.result")
 
 local M = {}
 
@@ -25,13 +25,13 @@ local function valid_keymap_lhs(value)
 end
 
 local function notify_error(message)
-	vim.notify("sqlrun: " .. message, vim.log.levels.ERROR)
+	vim.notify("psqlrun: " .. message, vim.log.levels.ERROR)
 end
 
 local function fail_with_error(message)
 	running = false
-	vim.g.sqlrun_last_status = "error"
-	vim.api.nvim_exec_autocmds("User", { pattern = "SqlrunRunDone", modeline = false })
+	vim.g.psqlrun_last_status = "error"
+	vim.api.nvim_exec_autocmds("User", { pattern = "PsqlrunRunDone", modeline = false })
 	notify_error(message)
 end
 
@@ -45,7 +45,7 @@ function M.setup(opts)
 		if expected_type then
 			vim.validate(key, value, expected_type)
 		else
-			vim.notify_once("sqlrun: unknown setup key: " .. tostring(key), vim.log.levels.WARN)
+			vim.notify_once("psqlrun: unknown setup key: " .. tostring(key), vim.log.levels.WARN)
 		end
 	end
 	local keymaps = (opts or {}).result_keymaps
@@ -66,17 +66,6 @@ local function service_names(pg_service)
 end
 
 local function open_picker(names, handler)
-	local ok, pickers = pcall(require, "telescope.pickers")
-	if not ok then
-		notify_error("service picker needs telescope.nvim: " .. tostring(pickers))
-		handler(nil)
-		return
-	end
-	local actions = require("telescope.actions")
-	local action_state = require("telescope.actions.state")
-	local finders = require("telescope.finders")
-	local conf = require("telescope.config").values
-
 	local finished = false
 	local function finish(service)
 		if finished then
@@ -86,44 +75,62 @@ local function open_picker(names, handler)
 		handler(service)
 	end
 
-	pickers
-		.new({}, {
-			prompt_title = "SQL service",
-			finder = finders.new_table({ results = names }),
-			sorter = conf.generic_sorter({}),
-			attach_mappings = function(prompt_bufnr, map)
-				local function cancel()
-					actions.close(prompt_bufnr)
-					finish(nil)
-					return true
-				end
-				for _, key in ipairs({ "<C-c>", "<esc>" }) do
-					map("i", key, cancel)
-					map("n", key, cancel)
-				end
-				map("n", "q", cancel)
-				actions.select_default:replace(function()
-					local entry = action_state.get_selected_entry()
-					finish(entry and entry.value or nil)
-					actions.close(prompt_bufnr)
-				end)
-				vim.api.nvim_create_autocmd("BufWipeout", {
-					buffer = prompt_bufnr,
-					callback = function()
+	local ok, picker_err = pcall(function()
+		local pickers = require("telescope.pickers")
+		local actions = require("telescope.actions")
+		local action_state = require("telescope.actions.state")
+		local finders = require("telescope.finders")
+		local conf = require("telescope.config").values
+
+		pickers
+			.new({}, {
+				prompt_title = "SQL service",
+				finder = finders.new_table({ results = names }),
+				sorter = conf.generic_sorter({}),
+				attach_mappings = function(prompt_bufnr, map)
+					local function cancel()
+						actions.close(prompt_bufnr)
 						finish(nil)
-					end,
-				})
-				return true
-			end,
-		})
-		:find()
+						return true
+					end
+					for _, key in ipairs({ "<C-c>", "<esc>" }) do
+						map("i", key, cancel)
+						map("n", key, cancel)
+					end
+					map("n", "q", cancel)
+					actions.select_default:replace(function()
+						local entry = action_state.get_selected_entry()
+						finish(entry and entry.value or nil)
+						actions.close(prompt_bufnr)
+					end)
+					vim.api.nvim_create_autocmd("BufWipeout", {
+						buffer = prompt_bufnr,
+						callback = function()
+							finish(nil)
+						end,
+					})
+					return true
+				end,
+			})
+			:find()
+	end)
+	if not ok then
+		notify_error("service picker needs telescope.nvim: " .. tostring(picker_err))
+		finish(nil)
+	end
 end
 
 function M.pick_service(on_selected)
 	local handler = on_selected or function() end
-	local names = service_names(ini.read_pg_service(config.pg_service_path))
+	local read_ok, pg_service = pcall(ini.read_pg_service, config.pg_service_path)
+	if not read_ok then
+		notify_error("cannot read pg_service: " .. tostring(pg_service))
+		handler(nil)
+		return
+	end
+	local names = service_names(pg_service)
 	if #names == 0 then
-		vim.notify("sqlrun: no pg services found", vim.log.levels.WARN)
+		vim.notify("psqlrun: no pg services found", vim.log.levels.WARN)
 		handler(nil)
 		return
 	end
@@ -149,19 +156,14 @@ local function visual_selection()
 	return vim.trim(table.concat(lines, "\n"))
 end
 
-local function current_target()
-	local mode = vim.fn.mode()
-	if mode:find("^[vV\22sS\19]") then
-		local text = visual_selection()
-		if not text or text == "" then
-			vim.notify("sqlrun: empty visual selection", vim.log.levels.WARN)
-			return nil
-		end
-		return { text = text, source = "(selection)" }
-	end
+local function visual_mode_active()
+	return vim.fn.mode():find("^[vV\22sS\19]") ~= nil
+end
+
+local function file_target()
 	local path = expand_path(vim.api.nvim_buf_get_name(0))
 	if path == "" or vim.fn.filereadable(path) ~= 1 then
-		vim.notify("sqlrun: current buffer is not a file, select a query in visual mode", vim.log.levels.WARN)
+		vim.notify("psqlrun: current buffer is not a file", vim.log.levels.WARN)
 		return nil
 	end
 	if vim.bo.modified then
@@ -172,6 +174,19 @@ local function current_target()
 		end
 	end
 	return { path = path, source = path }
+end
+
+local function selection_target()
+	if not visual_mode_active() then
+		vim.notify("psqlrun: visual selection is required", vim.log.levels.WARN)
+		return nil
+	end
+	local text = visual_selection()
+	if not text or text == "" then
+		vim.notify("psqlrun: empty visual selection", vim.log.levels.WARN)
+		return nil
+	end
+	return { text = text, source = "(selection)" }
 end
 
 local function psql_args(service, target, columns)
@@ -223,8 +238,8 @@ local function execute(service, target)
 					max_lines = config.max_lines,
 					result_keymaps = config.result_keymaps,
 				})
-				vim.g.sqlrun_last_status = done.code == 0 and "ok" or "error"
-				vim.api.nvim_exec_autocmds("User", { pattern = "SqlrunRunDone", modeline = false })
+				vim.g.psqlrun_last_status = done.code == 0 and "ok" or "error"
+				vim.api.nvim_exec_autocmds("User", { pattern = "PsqlrunRunDone", modeline = false })
 			end)
 		end
 	)
@@ -246,7 +261,7 @@ local function execute(service, target)
 end
 
 local function start_query(service, target)
-	vim.api.nvim_exec_autocmds("User", { pattern = "SqlrunRunStart", modeline = false })
+	vim.api.nvim_exec_autocmds("User", { pattern = "PsqlrunRunStart", modeline = false })
 	local pg_service = ini.read_pg_service(config.pg_service_path)
 	if not pg_service or not pg_service[service] then
 		fail_with_error("service " .. service .. " not found in pg_service")
@@ -255,13 +270,13 @@ local function start_query(service, target)
 	execute(service, target)
 end
 
-function M.run()
+local function run_target(capture)
 	if running then
-		vim.notify("sqlrun: query already running", vim.log.levels.WARN)
+		vim.notify("psqlrun: query already running", vim.log.levels.WARN)
 		return
 	end
 	running = true
-	local ok, target_or_err = pcall(current_target)
+	local ok, target_or_err = pcall(capture)
 	if not ok then
 		running = false
 		notify_error("cannot capture the query: " .. tostring(target_or_err))
@@ -271,13 +286,32 @@ function M.run()
 		running = false
 		return
 	end
-	M.pick_service(function(chosen)
+	local handler_called = false
+	local picker_ok, picker_err = pcall(M.pick_service, function(chosen)
+		handler_called = true
 		if not chosen then
 			running = false
 			return
 		end
-		start_query(chosen, target_or_err)
+		local started, start_err = pcall(start_query, chosen, target_or_err)
+		if not started then
+			fail_with_error("cannot start query: " .. tostring(start_err))
+		end
 	end)
+	if not picker_ok then
+		if not handler_called then
+			running = false
+		end
+		notify_error("cannot open service picker: " .. tostring(picker_err))
+	end
+end
+
+function M.run_file()
+	run_target(file_target)
+end
+
+function M.run_selection()
+	run_target(selection_target)
 end
 
 return M

@@ -1,4 +1,4 @@
-local sqlrun = require("sqlrun.init")
+local psqlrun = require("psqlrun.init")
 
 local tmp_root
 local notify_calls
@@ -24,7 +24,7 @@ local function write_file(rel_path, lines)
 	local full = tmp_root .. "/" .. rel_path
 	vim.fn.mkdir(vim.fs.dirname(full), "p")
 	vim.fn.writefile(lines, full)
-	return full
+	return vim.uv.fs_realpath(full) or full
 end
 
 local function stub_system()
@@ -53,7 +53,7 @@ local function stub_system()
 end
 
 local function cleanup_result()
-	local buf = vim.fn.bufnr("sqlrun://result")
+	local buf = vim.fn.bufnr("psqlrun://result")
 	if buf > 0 then
 		for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 			pcall(vim.api.nvim_win_close, win, true)
@@ -63,7 +63,7 @@ local function cleanup_result()
 end
 
 local function result_header()
-	local buf = vim.fn.bufnr("sqlrun://result")
+	local buf = vim.fn.bufnr("psqlrun://result")
 	if buf < 0 then
 		return nil
 	end
@@ -91,13 +91,13 @@ end
 
 local function capture_run_events()
 	local event_log = {}
-	vim.api.nvim_create_augroup("SqlrunRunEvents", { clear = true })
-	for _, pattern in ipairs({ "SqlrunRunStart", "SqlrunRunDone" }) do
+	vim.api.nvim_create_augroup("PsqlrunRunEvents", { clear = true })
+	for _, pattern in ipairs({ "PsqlrunRunStart", "PsqlrunRunDone" }) do
 		vim.api.nvim_create_autocmd("User", {
-			group = "SqlrunRunEvents",
+			group = "PsqlrunRunEvents",
 			pattern = pattern,
 			callback = function()
-				table.insert(event_log, { pattern = pattern, status = vim.g.sqlrun_last_status })
+				table.insert(event_log, { pattern = pattern, status = vim.g.psqlrun_last_status })
 			end,
 		})
 	end
@@ -167,20 +167,20 @@ end
 
 local function run_with_stubbed_picker(file_name)
 	stub_system()
-	sqlrun.pick_service = function(callback)
+	psqlrun.pick_service = function(callback)
 		callback("svc")
 	end
 	local file = write_file(file_name, { "select 1" })
 	vim.cmd("edit " .. vim.fn.fnameescape(file))
-	sqlrun.run()
+	psqlrun.run_file()
 	return file
 end
 
 local function run_select_mode_selection(keys, expected_mode, expected_text)
-	vim.g.sqlrun_service = nil
-	vim.b.sqlrun_service = nil
+	vim.g.psqlrun_service = nil
+	vim.b.psqlrun_service = nil
 	stub_system()
-	sqlrun.pick_service = function(callback)
+	psqlrun.pick_service = function(callback)
 		callback("svc")
 	end
 	local file = write_file("sel-mode.sql", { "select 1", "select 2" })
@@ -189,7 +189,7 @@ local function run_select_mode_selection(keys, expected_mode, expected_text)
 	feed_keys(keys)
 	assert.same(expected_mode, vim.fn.mode())
 
-	sqlrun.run()
+	psqlrun.run_selection()
 
 	assert.is_false(spawns_file())
 	assert.same(expected_text, spawned_inline_command())
@@ -206,25 +206,25 @@ describe("run", function()
 		vim.notify = function(message, level)
 			table.insert(notify_calls, { message = message, level = level })
 		end
-		sqlrun.setup({
+		psqlrun.setup({
 			pg_service_path = tmp_root .. "/pg_service.conf",
 		})
 		write_file("pg_service.conf", { "[svc]", "port=15432" })
-		original_pick_service = sqlrun.pick_service
+		original_pick_service = psqlrun.pick_service
 		original_pgservicefile = vim.fn.getenv("PGSERVICEFILE")
-		vim.g.sqlrun_service = "stale-global"
-		vim.b.sqlrun_service = "stale-buffer"
+		vim.g.psqlrun_service = "stale-global"
+		vim.b.psqlrun_service = "stale-buffer"
 	end)
 
 	after_each(function()
 		vim.system = original_system
 		vim.notify = original_notify
-		sqlrun.pick_service = original_pick_service
+		psqlrun.pick_service = original_pick_service
 		restore_pgservicefile()
-		vim.g.sqlrun_service = nil
-		vim.b.sqlrun_service = nil
-		vim.g.sqlrun_last_status = nil
-		pcall(vim.api.nvim_del_augroup_by_name, "SqlrunRunEvents")
+		vim.g.psqlrun_service = nil
+		vim.b.psqlrun_service = nil
+		vim.g.psqlrun_last_status = nil
+		pcall(vim.api.nvim_del_augroup_by_name, "PsqlrunRunEvents")
 		cleanup_result()
 		vim.fn.delete(tmp_root, "rf")
 	end)
@@ -232,7 +232,7 @@ describe("run", function()
 	it("saves a modified buffer before running the file", function()
 		stub_system()
 		local picker_calls = 0
-		sqlrun.pick_service = function(callback)
+		psqlrun.pick_service = function(callback)
 			picker_calls = picker_calls + 1
 			callback("svc")
 		end
@@ -241,7 +241,7 @@ describe("run", function()
 		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "select 2" })
 		assert.is_true(vim.bo.modified)
 
-		sqlrun.run()
+		psqlrun.run_file()
 
 		assert.is_false(vim.bo.modified)
 		assert.same(1, picker_calls)
@@ -263,17 +263,17 @@ describe("run", function()
 		run_with_stubbed_picker("q2.sql")
 
 		assert.same(2, #event_log)
-		assert.equals("SqlrunRunStart", event_log[1].pattern)
-		assert.equals("SqlrunRunDone", event_log[2].pattern)
+		assert.equals("PsqlrunRunStart", event_log[1].pattern)
+		assert.equals("PsqlrunRunDone", event_log[2].pattern)
 		assert.equals("error", event_log[2].status)
-		assert.equals("error", vim.g.sqlrun_last_status)
+		assert.equals("error", vim.g.psqlrun_last_status)
 		local errors = vim.tbl_filter(function(call)
 			return call.level == vim.log.levels.ERROR
 		end, notify_calls)
 		assert.same(1, #errors)
 		assert.truthy(errors[1].message:find("cannot run psql"))
 
-		sqlrun.run()
+		psqlrun.run_file()
 
 		local warnings = vim.tbl_filter(function(call)
 			return call.level == vim.log.levels.WARN
@@ -291,8 +291,8 @@ describe("run", function()
 		local file = write_file("q3.sql", { "select 1" })
 		vim.cmd("edit " .. vim.fn.fnameescape(file))
 
-		sqlrun.run()
-		sqlrun.run()
+		psqlrun.run_file()
+		psqlrun.run_file()
 
 		if had_telescope then
 			vim.opt.runtimepath:append(telescope_path)
@@ -310,35 +310,38 @@ describe("run", function()
 	it("opens the picker for every run despite stale service variables", function()
 		stub_system()
 		local picker_calls = 0
-		sqlrun.pick_service = function(callback)
+		psqlrun.pick_service = function(callback)
 			picker_calls = picker_calls + 1
 			callback("svc")
 		end
 		local file = write_file("q4.sql", { "select 1" })
 		vim.cmd("edit " .. vim.fn.fnameescape(file))
 
-		sqlrun.run()
+		psqlrun.run_file()
 		last_exit_callback({ code = 0, stdout = "", stderr = "" })
-		sqlrun.run()
+		psqlrun.run_file()
 		last_exit_callback({ code = 0, stdout = "", stderr = "" })
 
 		assert.same(2, picker_calls)
 	end)
 
 	it("does not spawn when the picker is cancelled", function()
+		drain_scheduled_events()
 		stub_system()
+		local event_log = capture_run_events()
 		local picker_calls = 0
-		sqlrun.pick_service = function(callback)
+		psqlrun.pick_service = function(callback)
 			picker_calls = picker_calls + 1
 			callback(nil)
 		end
 		local file = write_file("q5.sql", { "select 1" })
 		vim.cmd("edit " .. vim.fn.fnameescape(file))
 
-		sqlrun.run()
-		sqlrun.run()
+		psqlrun.run_file()
+		psqlrun.run_file()
 
 		assert.same(2, picker_calls)
+		assert.same({}, event_log)
 		assert.is_nil(last_argv)
 		local busy = vim.tbl_filter(function(call)
 			return call.level == vim.log.levels.WARN and call.message:find("already running", 1, true) ~= nil
@@ -348,7 +351,7 @@ describe("run", function()
 
 	it("uses the visual selection captured before the picker changes buffers", function()
 		stub_system()
-		sqlrun.pick_service = function(callback)
+		psqlrun.pick_service = function(callback)
 			local other = vim.api.nvim_create_buf(false, true)
 			vim.api.nvim_buf_set_lines(other, 0, -1, false, { "select wrong" })
 			vim.api.nvim_set_current_buf(other)
@@ -360,7 +363,7 @@ describe("run", function()
 		vim.cmd("normal! Vj")
 		assert.truthy(vim.fn.mode():find("^V"))
 
-		sqlrun.run()
+		psqlrun.run_selection()
 
 		assert.is_false(spawns_file())
 		assert.same("select 1\nselect 2", spawned_inline_command())
@@ -369,7 +372,7 @@ describe("run", function()
 
 	it("uses the configured service file instead of ambient PGSERVICEFILE", function()
 		vim.fn.setenv("PGSERVICEFILE", tmp_root .. "/ambient.conf")
-		sqlrun.setup({
+		psqlrun.setup({
 			pg_service_path = tmp_root .. "/selected.conf",
 		})
 		write_file("selected.conf", { "[svc]", "port=15432" })
@@ -395,7 +398,7 @@ describe("run", function()
 			wipeout_callback = options.callback
 		end
 
-		sqlrun.pick_service(function(service)
+		psqlrun.pick_service(function(service)
 			finished = finished + 1
 			selected_service = service
 		end)
@@ -415,7 +418,7 @@ describe("run", function()
 		assert.is_nil(selected_service)
 	end)
 
-	it("emits SqlrunRunStart before psql and SqlrunRunDone with ok status", function()
+	it("emits PsqlrunRunStart before psql and PsqlrunRunDone with ok status", function()
 		drain_scheduled_events()
 		stub_system()
 		local event_log = capture_run_events()
@@ -425,16 +428,16 @@ describe("run", function()
 			spawn_marker = #event_log
 			return stubbed_system(argv, opts, on_exit)
 		end
-		sqlrun.pick_service = function(callback)
+		psqlrun.pick_service = function(callback)
 			callback("svc")
 		end
 		local file = write_file("q8.sql", { "select 1" })
 		vim.cmd("edit " .. vim.fn.fnameescape(file))
 
-		sqlrun.run()
+		psqlrun.run_file()
 
 		assert.same(1, #event_log)
-		assert.equals("SqlrunRunStart", event_log[1].pattern)
+		assert.equals("PsqlrunRunStart", event_log[1].pattern)
 		assert.equals(1, spawn_marker)
 
 		last_exit_callback({ code = 0, stdout = "2\n", stderr = "" })
@@ -442,12 +445,12 @@ describe("run", function()
 		assert.is_true(vim.wait(500, function()
 			return #event_log == 2
 		end))
-		assert.equals("SqlrunRunDone", event_log[2].pattern)
+		assert.equals("PsqlrunRunDone", event_log[2].pattern)
 		assert.equals("ok", event_log[2].status)
-		assert.equals("ok", vim.g.sqlrun_last_status)
+		assert.equals("ok", vim.g.psqlrun_last_status)
 	end)
 
-	it("marks SqlrunRunDone as error on a failing psql exit", function()
+	it("marks PsqlrunRunDone as error on a failing psql exit", function()
 		drain_scheduled_events()
 		local event_log = capture_run_events()
 		run_with_stubbed_picker("q9.sql")
@@ -457,14 +460,14 @@ describe("run", function()
 		assert.is_true(vim.wait(500, function()
 			return #event_log == 2
 		end))
-		assert.equals("SqlrunRunDone", event_log[2].pattern)
+		assert.equals("PsqlrunRunDone", event_log[2].pattern)
 		assert.equals("error", event_log[2].status)
-		assert.equals("error", vim.g.sqlrun_last_status)
+		assert.equals("error", vim.g.psqlrun_last_status)
 	end)
 
 	it("kills psql on timeout and reports the run as error (timeout)", function()
 		drain_scheduled_events()
-		sqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 10 })
+		psqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 10 })
 		local event_log = capture_run_events()
 		run_with_stubbed_picker("q10.sql")
 
@@ -478,12 +481,12 @@ describe("run", function()
 		assert.is_true(vim.wait(500, function()
 			return #event_log == 2
 		end))
-		assert.equals("SqlrunRunDone", event_log[2].pattern)
+		assert.equals("PsqlrunRunDone", event_log[2].pattern)
 		assert.equals("error", event_log[2].status)
-		assert.equals("error", vim.g.sqlrun_last_status)
+		assert.equals("error", vim.g.psqlrun_last_status)
 		assert.truthy(result_header():find("status: error %(timeout%)"))
 
-		sqlrun.run()
+		psqlrun.run_file()
 		last_exit_callback({ code = 0, stdout = "", stderr = "" })
 		assert.is_true(vim.wait(500, function()
 			local header = result_header()
@@ -497,7 +500,7 @@ describe("run", function()
 
 	it("does not arm the kill timer when timeout_ms is zero", function()
 		drain_scheduled_events()
-		sqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 0 })
+		psqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 0 })
 		run_with_stubbed_picker("q12.sql")
 
 		vim.wait(50, function()
@@ -514,7 +517,7 @@ describe("run", function()
 
 	it("closes the timeout timer without killing psql on a normal early exit", function()
 		drain_scheduled_events()
-		sqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 40 })
+		psqlrun.setup({ pg_service_path = tmp_root .. "/pg_service.conf", timeout_ms = 40 })
 		run_with_stubbed_picker("q13.sql")
 
 		last_exit_callback({ code = 0, stdout = "1\n", stderr = "" })
@@ -530,9 +533,9 @@ describe("run", function()
 	end)
 
 	it("applies configured result keymaps to the result buffer", function()
-		vim.g.sqlrun_service = nil
-		vim.b.sqlrun_service = nil
-		sqlrun.setup({
+		vim.g.psqlrun_service = nil
+		vim.b.psqlrun_service = nil
+		psqlrun.setup({
 			pg_service_path = tmp_root .. "/pg_service.conf",
 			result_keymaps = { close = "Z", save = false },
 		})
@@ -542,7 +545,7 @@ describe("run", function()
 			return result_header() ~= nil
 		end))
 		local lhs_set = {}
-		for _, map in ipairs(vim.api.nvim_buf_get_keymap(vim.fn.bufnr("sqlrun://result"), "n")) do
+		for _, map in ipairs(vim.api.nvim_buf_get_keymap(vim.fn.bufnr("psqlrun://result"), "n")) do
 			lhs_set[map.lhs:upper()] = true
 		end
 		assert.truthy(lhs_set["Z"])
@@ -551,8 +554,8 @@ describe("run", function()
 	end)
 
 	it("delivers the selection when closing wipes the prompt buffer synchronously", function()
-		vim.g.sqlrun_service = nil
-		vim.b.sqlrun_service = nil
+		vim.g.psqlrun_service = nil
+		vim.b.psqlrun_service = nil
 		local prompt_bufnr = vim.api.nvim_create_buf(false, true)
 		local mappings, restore_telescope = stub_telescope(prompt_bufnr, function(bufnr)
 			vim.api.nvim_buf_delete(bufnr, { force = true })
@@ -561,7 +564,7 @@ describe("run", function()
 		local file = write_file("q7.sql", { "select 1" })
 		vim.cmd("edit " .. vim.fn.fnameescape(file))
 
-		sqlrun.run()
+		psqlrun.run_file()
 		mappings.select_default()
 		restore_telescope()
 
@@ -570,6 +573,160 @@ describe("run", function()
 		assert.truthy(vim.tbl_contains(last_argv, "-f"))
 		assert.truthy(vim.tbl_contains(last_argv, file))
 		assert.equal(0, vim.fn.bufexists(prompt_bufnr))
+		last_exit_callback({ code = 0, stdout = "", stderr = "" })
+	end)
+
+	it("runs a named file without saving an unmodified buffer", function()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		local file = write_file("plain.sql", { "select 1" })
+		vim.cmd("edit " .. vim.fn.fnameescape(file))
+		assert.is_false(vim.bo.modified)
+
+		psqlrun.run_file()
+
+		assert.same("psql", last_argv[1])
+		assert.truthy(vim.tbl_contains(last_argv, "-f"))
+		assert.truthy(vim.tbl_contains(last_argv, file))
+		last_exit_callback({ code = 0, stdout = "", stderr = "" })
+	end)
+
+	it("refuses an unnamed buffer without throwing and resets the busy guard", function()
+		drain_scheduled_events()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		vim.cmd("enew")
+
+		local first_ok, first_err = pcall(psqlrun.run_file)
+		assert.is_true(first_ok, first_err)
+		local second_ok, second_err = pcall(psqlrun.run_file)
+		assert.is_true(second_ok, second_err)
+
+		assert.is_nil(last_argv)
+		local file_warnings = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN and call.message:find("not a file", 1, true) ~= nil
+		end, notify_calls)
+		assert.same(2, #file_warnings)
+		local busy = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN and call.message:find("already running", 1, true) ~= nil
+		end, notify_calls)
+		assert.same({}, busy)
+	end)
+
+	it("refuses a directory buffer without throwing", function()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		vim.cmd("enew")
+		vim.api.nvim_buf_set_name(0, tmp_root)
+
+		local ok, err = pcall(psqlrun.run_file)
+		assert.is_true(ok, err)
+
+		assert.is_nil(last_argv)
+		local warnings = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN
+		end, notify_calls)
+		assert.equals(1, #warnings)
+		assert.truthy(warnings[1].message:find("not a file", 1, true))
+		assert.truthy(warnings[1].message:find("^psqlrun:"))
+	end)
+
+	it("runs a visual selection from an unnamed buffer", function()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		vim.cmd("enew")
+		vim.api.nvim_buf_set_lines(0, 0, -1, false, { "select 1" })
+		vim.api.nvim_win_set_cursor(0, { 1, 0 })
+		vim.cmd("normal! V")
+		assert.truthy(vim.fn.mode():find("^V"))
+
+		psqlrun.run_selection()
+
+		assert.is_false(spawns_file())
+		assert.same("select 1", spawned_inline_command())
+		last_exit_callback({ code = 0, stdout = "", stderr = "" })
+	end)
+
+	it("refuses run_selection outside visual mode without throwing", function()
+		drain_scheduled_events()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		local file = write_file("normal.sql", { "select 1" })
+		vim.cmd("edit " .. vim.fn.fnameescape(file))
+		feed_keys("<Esc>")
+		assert.same("n", vim.fn.mode())
+
+		local first_ok, first_err = pcall(psqlrun.run_selection)
+		assert.is_true(first_ok, first_err)
+		local second_ok, second_err = pcall(psqlrun.run_selection)
+		assert.is_true(second_ok, second_err)
+
+		assert.is_nil(last_argv)
+		local selection_warnings = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN and call.message:find("visual selection", 1, true) ~= nil
+		end, notify_calls)
+		assert.same(2, #selection_warnings)
+		local busy = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN and call.message:find("already running", 1, true) ~= nil
+		end, notify_calls)
+		assert.same({}, busy)
+	end)
+
+	it("warns on an empty visual selection", function()
+		stub_system()
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		local file = write_file("empty.sql", { "" })
+		vim.cmd("edit " .. vim.fn.fnameescape(file))
+		vim.api.nvim_win_set_cursor(0, { 1, 0 })
+		vim.cmd("normal! v")
+		assert.truthy(vim.fn.mode():find("^v"))
+
+		local ok, err = pcall(psqlrun.run_selection)
+		assert.is_true(ok, err)
+
+		assert.is_nil(last_argv)
+		local warnings = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.WARN
+		end, notify_calls)
+		assert.equals(1, #warnings)
+		assert.truthy(warnings[1].message:find("empty visual selection", 1, true))
+		assert.truthy(warnings[1].message:find("^psqlrun:"))
+	end)
+
+	it("resets running when the picker throws", function()
+		drain_scheduled_events()
+		stub_system()
+		psqlrun.pick_service = function()
+			error("picker exploded")
+		end
+		local file = write_file("picker-throws.sql", { "select 1" })
+		vim.cmd("edit " .. vim.fn.fnameescape(file))
+
+		local ok, err = pcall(psqlrun.run_file)
+		assert.is_true(ok, err)
+		local errors = vim.tbl_filter(function(call)
+			return call.level == vim.log.levels.ERROR
+		end, notify_calls)
+		assert.equals(1, #errors)
+		assert.truthy(errors[1].message:find("picker exploded", 1, true))
+
+		psqlrun.pick_service = function(callback)
+			callback("svc")
+		end
+		psqlrun.run_file()
+		assert.same("psql", last_argv[1])
 		last_exit_callback({ code = 0, stdout = "", stderr = "" })
 	end)
 end)
@@ -591,12 +748,12 @@ describe("setup", function()
 	end)
 
 	it("tolerates nil opts", function()
-		sqlrun.setup(nil)
+		psqlrun.setup(nil)
 		assert.same({}, warned)
 	end)
 
 	it("accepts the known keys with correct types", function()
-		sqlrun.setup({
+		psqlrun.setup({
 			pg_service_path = "/tmp/pg.conf",
 			max_lines = 100,
 			timeout_ms = 50,
@@ -606,29 +763,29 @@ describe("setup", function()
 	end)
 
 	it("rejects a non-string non-false result keymap field loudly", function()
-		local ok, err = pcall(sqlrun.setup, { result_keymaps = { close = 3 } })
+		local ok, err = pcall(psqlrun.setup, { result_keymaps = { close = 3 } })
 		assert.is_false(ok)
 		assert.truthy(err:find("result_keymaps.close", 1, true))
 	end)
 
 	it("rejects an empty result keymap lhs loudly", function()
-		local ok, err = pcall(sqlrun.setup, { result_keymaps = { close = "" } })
+		local ok, err = pcall(psqlrun.setup, { result_keymaps = { close = "" } })
 		assert.is_false(ok)
 		assert.truthy(err:find("result_keymaps.close", 1, true))
 	end)
 
 	it("rejects a wrong type loudly", function()
-		local ok, err = pcall(sqlrun.setup, { max_lines = "many" })
+		local ok, err = pcall(psqlrun.setup, { max_lines = "many" })
 		assert.is_false(ok)
 		assert.truthy(err:find("max_lines", 1, true))
 		assert.same({}, warned)
 	end)
 
 	it("warns once on unknown keys", function()
-		sqlrun.setup({ max_lines = 10, unknown_key = true })
+		psqlrun.setup({ max_lines = 10, unknown_key = true })
 		assert.equals(1, #warned)
 		assert.truthy(warned[1].message:find("unknown_key", 1, true))
-		assert.truthy(warned[1].message:find("^sqlrun:"))
+		assert.truthy(warned[1].message:find("^psqlrun:"))
 		assert.equals(vim.log.levels.WARN, warned[1].level)
 	end)
 end)

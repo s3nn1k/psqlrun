@@ -1,4 +1,4 @@
-local ini = require("sqlrun.ini")
+local ini = require("psqlrun.ini")
 
 describe("parse_ini", function()
 	it("parses sections into key tables", function()

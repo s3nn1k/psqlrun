@@ -59,7 +59,7 @@ local function sanitize_sections(sections, path)
 			return '"' .. name .. '"'
 		end, unsafe)
 		vim.notify(
-			"sqlrun: skipping services with unsafe names in pg_service: " .. table.concat(listed, ", "),
+			"psqlrun: skipping services with unsafe names in pg_service: " .. table.concat(listed, ", "),
 			vim.log.levels.WARN
 		)
 	end

@@ -1,5 +1,5 @@
 vim.opt.runtimepath:prepend(vim.fn.getcwd())
-local plenary = os.getenv("SQLRUN_PLENARY")
+local plenary = os.getenv("PSQLRUN_PLENARY")
 if not plenary or plenary == "" then
 	plenary = vim.fs.joinpath(vim.fn.stdpath("data"), "lazy", "plenary.nvim")
 end

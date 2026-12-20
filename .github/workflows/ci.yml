@@ -27,4 +27,4 @@ jobs:
         run: git clone --depth 1 https://github.com/nvim-lua/plenary.nvim /tmp/plenary
 
       - name: Gates
-        run: SQLRUN_PLENARY=/tmp/plenary make fmt lint test smoke
+        run: PSQLRUN_PLENARY=/tmp/plenary make fmt lint test smoke

@@ -2,7 +2,7 @@ local M = {}
 
 M.default_keymaps = { close = "q", save = "<C-s>" }
 
-local buffer_name = "sqlrun://result"
+local buffer_name = "psqlrun://result"
 
 local function result_timestamp()
 	return os.date("%Y%m%d-%H%M%S")
@@ -25,23 +25,23 @@ end
 
 local function save_result(buf)
 	local ok, err = pcall(function()
-		local data_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "sqlrun")
+		local data_dir = vim.fs.joinpath(vim.fn.stdpath("data"), "psqlrun")
 		local default_path =
-			M.default_result_path(vim.b[buf].sqlrun_service, vim.b[buf].sqlrun_source, data_dir, result_timestamp)
-		vim.ui.input({ prompt = "sqlrun: save result to: ", default = default_path }, function(chosen)
+			M.default_result_path(vim.b[buf].psqlrun_service, vim.b[buf].psqlrun_source, data_dir, result_timestamp)
+		vim.ui.input({ prompt = "psqlrun: save result to: ", default = default_path }, function(chosen)
 			if not chosen or chosen == "" then
 				return
 			end
 			local written, write_err = pcall(M.save_to, chosen, buf)
 			if not written then
-				vim.notify("sqlrun: cannot save result: " .. tostring(write_err), vim.log.levels.ERROR)
+				vim.notify("psqlrun: cannot save result: " .. tostring(write_err), vim.log.levels.ERROR)
 				return
 			end
-			vim.notify("sqlrun: saved: " .. chosen, vim.log.levels.INFO)
+			vim.notify("psqlrun: saved: " .. chosen, vim.log.levels.INFO)
 		end)
 	end)
 	if not ok then
-		vim.notify("sqlrun: cannot save result: " .. tostring(err), vim.log.levels.ERROR)
+		vim.notify("psqlrun: cannot save result: " .. tostring(err), vim.log.levels.ERROR)
 	end
 end
 
@@ -58,7 +58,7 @@ local function ensure_buffer(keymaps)
 		vim.api.nvim_buf_set_name(buf, buffer_name)
 		vim.bo[buf].bufhidden = "hide"
 		vim.bo[buf].buftype = "nofile"
-		vim.bo[buf].filetype = "sqlrun"
+		vim.bo[buf].filetype = "psqlrun"
 		vim.bo[buf].swapfile = false
 	end
 	if resolved.close ~= false then
@@ -67,12 +67,12 @@ local function ensure_buffer(keymaps)
 			if win and vim.api.nvim_win_is_valid(win) then
 				vim.api.nvim_win_close(win, true)
 			end
-		end, { buffer = buf, desc = "sqlrun: close result" })
+		end, { buffer = buf, desc = "psqlrun: close result" })
 	end
 	if resolved.save ~= false then
 		vim.keymap.set("n", resolved.save, function()
 			save_result(buf)
-		end, { buffer = buf, desc = "sqlrun: save result" })
+		end, { buffer = buf, desc = "psqlrun: save result" })
 	end
 	return buf
 end
@@ -92,8 +92,8 @@ local function render(lines, service, source, keymaps)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
 	vim.bo[buf].modifiable = false
 	vim.bo[buf].modified = false
-	vim.b[buf].sqlrun_service = service
-	vim.b[buf].sqlrun_source = source
+	vim.b[buf].psqlrun_service = service
+	vim.b[buf].psqlrun_source = source
 	local win = open_window(buf)
 	pcall(vim.api.nvim_win_set_cursor, win, { 1, 0 })
 	return win

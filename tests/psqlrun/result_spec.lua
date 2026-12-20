@@ -1,4 +1,4 @@
-local result = require("sqlrun.result")
+local result = require("psqlrun.result")
 
 describe("truncate_lines", function()
 	it("keeps output within the limit untouched", function()
@@ -39,7 +39,7 @@ describe("show", function()
 
 	after_each(function()
 		vim.notify = original_notify
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		if buf > 0 then
 			for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 				pcall(vim.api.nvim_win_close, win, true)
@@ -49,7 +49,7 @@ describe("show", function()
 	end)
 
 	local function buffer_text()
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		return table.concat(vim.fn.getbufline(buf, 1, "$"), "\n")
 	end
 
@@ -78,7 +78,7 @@ describe("show", function()
 			stderr = "",
 			max_lines = 100,
 		})
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		assert.is_false(vim.bo[buf].modifiable)
 	end)
 
@@ -92,7 +92,7 @@ describe("show", function()
 			stderr = "",
 			max_lines = 100,
 		})
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		assert.is_true(buf > 0)
 		assert.is_false(vim.bo[buf].modified)
 		vim.cmd("bd " .. buf)
@@ -116,7 +116,7 @@ end)
 
 describe("window placement", function()
 	after_each(function()
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		if buf > 0 then
 			for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 				pcall(vim.api.nvim_win_close, win, true)
@@ -152,7 +152,7 @@ end)
 
 describe("result keymaps", function()
 	after_each(function()
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		if buf > 0 then
 			for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 				pcall(vim.api.nvim_win_close, win, true)
@@ -184,14 +184,14 @@ describe("result keymaps", function()
 
 	it("creates the default close and save maps", function()
 		show_result(nil)
-		local lhs_set = buffer_lhs(vim.fn.bufnr("sqlrun://result"))
+		local lhs_set = buffer_lhs(vim.fn.bufnr("psqlrun://result"))
 		assert.truthy(lhs_set["Q"])
 		assert.truthy(lhs_set["<C-S>"])
 	end)
 
 	it("creates the configured close map and skips the save map on false", function()
 		show_result({ close = "Z", save = false })
-		local lhs_set = buffer_lhs(vim.fn.bufnr("sqlrun://result"))
+		local lhs_set = buffer_lhs(vim.fn.bufnr("psqlrun://result"))
 		assert.truthy(lhs_set["Z"])
 		assert.is_nil(lhs_set["Q"])
 		assert.is_nil(lhs_set["<C-S>"])
@@ -199,7 +199,7 @@ describe("result keymaps", function()
 
 	it("skips the close map on false and keeps the save map", function()
 		show_result({ close = false, save = "<C-s>" })
-		local lhs_set = buffer_lhs(vim.fn.bufnr("sqlrun://result"))
+		local lhs_set = buffer_lhs(vim.fn.bufnr("psqlrun://result"))
 		assert.is_nil(lhs_set["Q"])
 		assert.truthy(lhs_set["<C-S>"])
 	end)
@@ -207,7 +207,7 @@ describe("result keymaps", function()
 	it("rebinds the maps when the result buffer is reused after a config change", function()
 		show_result(nil)
 		show_result({ close = "Z", save = false })
-		local lhs_set = buffer_lhs(vim.fn.bufnr("sqlrun://result"))
+		local lhs_set = buffer_lhs(vim.fn.bufnr("psqlrun://result"))
 		assert.truthy(lhs_set["Z"])
 		assert.is_nil(lhs_set["Q"])
 		assert.is_nil(lhs_set["<C-S>"])
@@ -252,7 +252,7 @@ describe("save_to", function()
 			stderr = "",
 			max_lines = 2000,
 		})
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		assert.is_false(vim.bo[buf].modifiable)
 		local path = vim.fn.tempname() .. ".result.txt"
 		result.save_to(path, buf)
@@ -288,7 +288,7 @@ describe("save flow", function()
 	after_each(function()
 		vim.ui.input = original_input
 		vim.notify = original_notify
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		if buf > 0 then
 			for _, win in ipairs(vim.fn.win_findbuf(buf)) do
 				pcall(vim.api.nvim_win_close, win, true)
@@ -298,7 +298,7 @@ describe("save flow", function()
 	end)
 
 	local function press_save()
-		local buf = vim.fn.bufnr("sqlrun://result")
+		local buf = vim.fn.bufnr("psqlrun://result")
 		local win = vim.fn.win_findbuf(buf)[1]
 		vim.api.nvim_set_current_win(win)
 		vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<C-s>", true, false, true), "mx", false)
@@ -314,7 +314,7 @@ describe("save flow", function()
 			stderr = "",
 			max_lines = 2000,
 		})
-		return vim.fn.bufnr("sqlrun://result")
+		return vim.fn.bufnr("psqlrun://result")
 	end
 
 	it("offers the query file's dir and service in the prompt", function()
@@ -326,7 +326,7 @@ describe("save flow", function()
 		local buf = show_result()
 		assert.is_false(vim.bo[buf].modifiable)
 		press_save()
-		assert.equals("sqlrun: save result to: ", input_opts.prompt)
+		assert.equals("psqlrun: save result to: ", input_opts.prompt)
 		assert.equals("/tmp/queries/q.svc.result.txt", input_opts.default)
 	end)
 
